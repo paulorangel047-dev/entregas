@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>Clientes de entrega</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icone-192.png">
+<meta name="theme-color" content="#14529c">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* layout: uma coluna; cadastro, busca, régua A–Z, lista por letra com placas */
+:root{--bg:#eef0f2;--card:#fff;--fg:#161b22;--mut:#56606e;--line:#cfd5dd;--accent:#ffc400;--on-accent:#1a1500;--plate:#14529c;--on-plate:#fff;--bad:#b3261e;
+--head:"Barlow Condensed","Arial Narrow",sans-serif;--body:"Barlow",system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12151a;--card:#1c2129;--fg:#eef1f5;--mut:#a2adbb;--line:#333b47;--plate:#2a6fc4;--bad:#ff8a80;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#12151a;--card:#1c2129;--fg:#eef1f5;--mut:#a2adbb;--line:#333b47;--plate:#2a6fc4;--bad:#ff8a80;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:16px/1.45 var(--body)}
+main{max-width:560px;margin:0 auto;padding-block:20px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:16px}
+h1{font:700 34px/1 var(--head);margin:0}
+.sub{margin:4px 0 0;color:var(--mut)}
+button,input,.btn{font:inherit;color:inherit}
+button,.btn{min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.danger{color:var(--bad)}
+button:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--plate);outline-offset:2px}
+form{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
+form h2{font:700 22px var(--head);margin:0}
+label{display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:14px}
+input{width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-weight:400;font-size:16px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.row>.primary{flex:1}
+#msg{margin:0;min-height:1.45em;font-weight:600}
+#msg.err,#warn{color:var(--bad)}
+#az{display:grid;grid-template-columns:repeat(9,1fr);gap:4px}
+#az button{min-height:38px;padding:0;font:700 18px var(--head)}
+#az button:disabled{background:transparent}
+#az button[aria-pressed="true"]{background:var(--plate);color:var(--on-plate);border-color:var(--plate)}
+.letter{display:inline-block;background:var(--plate);color:var(--on-plate);font:700 22px var(--head);padding:2px 14px;border-radius:6px;margin:10px 0 8px}
+article{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:8px;overflow-wrap:anywhere}
+article h3{margin:0;font:700 23px/1.15 var(--head)}
+article p{margin:4px 0;font-variant-numeric:tabular-nums}
+article .row{margin-top:10px}
+article .row>*{flex:1 1 auto}
+.empty{color:var(--mut);text-align:center;border:2px dashed var(--line);border-radius:12px;padding:24px 16px;margin:0}
+</style>
+<main>
+<header><h1>Clientes de entrega</h1><p class="sub" id="total">Carregando…</p></header>
+<p id="warn" hidden></p>
+<button type="button" id="instalar" hidden>Instalar no celular</button>
+<button class="primary" id="novo">Adicionar cliente</button>
+<form id="form" hidden autocomplete="off">
+  <h2 id="ftitle">Novo cliente</h2>
+  <label>Nome<input id="nome" required maxlength="80"></label>
+  <label>Telefone com DDD<input id="tel" type="tel" inputmode="tel" maxlength="25" placeholder="(99) 99999-9999"></label>
+  <label>Endereço<input id="end" maxlength="200" placeholder="Rua, número, bairro, cidade"></label>
+  <label>Ponto de referência (opcional)<input id="ref" maxlength="120"></label>
+  <label>Link da localização (opcional)<input id="loc" inputmode="url" maxlength="500" placeholder="Cole o link que o cliente mandou"></label>
+  <div class="row"><button class="primary" id="salvar" type="submit" disabled>Salvar cliente</button><button type="button" id="cancelar">Cancelar</button></div>
+</form>
+<p id="msg" role="status"></p>
+<label>Buscar<input id="busca" type="search" placeholder="Nome, telefone ou rua"></label>
+<nav id="az" aria-label="Filtrar por letra"></nav>
+<section id="lista"></section>
+<div class="row"><button type="button" id="exportar" disabled>Baixar cópia dos clientes</button><button type="button" id="importar" disabled>Restaurar cópia</button></div>
+<input type="file" id="arquivo" accept=".json,application/json" hidden>
+</main>
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+const KEY="clientes-entrega";
+let clientes=[],col=null,baixar=null,letra="",editando=null,apagando=null,pronto=false;
+
+const semAcento=s=>String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
+const inicial=n=>{const c=semAcento(n).trim().charAt(0).toUpperCase();return c>="A"&&c<="Z"?c:"#"};
+function el(tag,attrs,text){const e=document.createElement(tag);for(const k in attrs||{})e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e}
+function aviso(t,err){$("msg").textContent=t;$("msg").className=err?"err":""}
+function botao(t,fn,cls){const b=el("button",{type:"button"},t);if(cls)b.className=cls;b.onclick=fn;return b}
+function link(t,href){return el("a",{class:"btn",href,target:"_blank",rel:"noopener"},t)}
+function zap(tel){let d=tel.replace(/\D/g,"").replace(/^0+/,"");if(d.length===10||d.length===11)d="55"+d;return d.length>=12?d:""}
+async function copiar(t,nome){try{await navigator.clipboard.writeText(t);aviso(nome+" copiado")}catch(e){aviso("Não deu para copiar. Segure o dedo no texto para selecionar.",true)}}
+
+function cartao(c){
+  const a=el("article");a.append(el("h3",{},c.nome));
+  if(c.tel)a.append(el("p",{},"Telefone: "+c.tel));
+  if(c.end)a.append(el("p",{},c.end));
+  if(c.ref)a.append(el("p",{},"Referência: "+c.ref));
+  const r=el("div",{class:"row"});
+  const n=zap(c.tel||"");
+  if(n)r.append(link("Pedir localização no WhatsApp","https://wa.me/"+n+"?text="+encodeURIComponent("Olá, "+c.nome+"! Sou o entregador. Pode me mandar sua localização?")));
+  if(/^https:\/\//i.test(c.loc||""))r.append(link("Abrir localização",c.loc));
+  else if(c.end)r.append(link("Ver no mapa","https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(c.end)));
+  if(c.tel&&!window.claude)r.append(el("a",{class:"btn",href:"tel:"+c.tel.replace(/[^\d+]/g,"")},"Ligar"));
+  if(c.tel)r.append(botao("Copiar telefone",()=>copiar(c.tel,"Telefone")));
+  if(c.end)r.append(botao("Copiar endereço",()=>copiar(c.end,"Endereço")));
+  r.append(botao("Editar",()=>abrir(c)));
+  if(apagando===c.id){
+    r.append(botao("Confirmar exclusão",()=>apagar(c.id),"danger"),botao("Manter",()=>{apagando=null;desenhar()}));
+  }else r.append(botao("Excluir",()=>{apagando=c.id;desenhar()},"danger"));
+  a.append(r);return a;
+}
+
+function desenhar(){
+  if(!pronto)return;
+  const q=semAcento($("busca").value.trim()),qd=q.replace(/\D/g,"");
+  const tem=new Set(clientes.map(c=>inicial(c.nome)));
+  if(letra&&!tem.has(letra))letra="";
+  const az=$("az");az.replaceChildren();
+  for(const l of ["Todos",..."ABCDEFGHIJKLMNOPQRSTUVWXYZ",...(tem.has("#")?["#"]:[])]){
+    const v=l==="Todos"?"":l,b=botao(l==="Todos"?"★":l,()=>{letra=v;desenhar()});
+    if(l==="Todos")b.setAttribute("aria-label","Todos");
+    b.disabled=v!==""&&!tem.has(v);b.setAttribute("aria-pressed",String(letra===v));az.append(b);
+  }
+  const vis=clientes.filter(c=>(!letra||inicial(c.nome)===letra)&&(!q||semAcento(c.nome+" "+c.end+" "+c.ref+" "+c.tel).includes(q)||(qd.length>2&&String(c.tel).replace(/\D/g,"").includes(qd))))
+    .sort((a,b)=>String(a.nome).localeCompare(String(b.nome),"pt-BR",{sensitivity:"base"}));
+  const lista=$("lista");lista.replaceChildren();
+  let atual="";
+  for(const c of vis){const l=inicial(c.nome);if(l!==atual){atual=l;lista.append(el("h2",{class:"letter"},l))}lista.append(cartao(c))}
+  if(!vis.length)lista.append(el("p",{class:"empty"},clientes.length?"Nenhum cliente encontrado.":"Nenhum cliente ainda. Toque em “Adicionar cliente” para salvar o primeiro."));
+  $("total").textContent=clientes.length===1?"1 cliente salvo":clientes.length+" clientes salvos";
+}
+
+function abrir(c){
+  editando=c?c.id:null;apagando=null;
+  $("form").reset();
+  if(c)for(const k of ["nome","tel","end","ref","loc"])$(k).value=c[k]||"";
+  $("ftitle").textContent=c?"Editar cliente":"Novo cliente";
+  $("form").hidden=false;$("novo").hidden=true;aviso("");
+  $("form").scrollIntoView({block:"start"});$("nome").focus({preventScroll:true});
+}
+function fechar(){$("form").hidden=true;$("novo").hidden=false;editando=null}
+function gravarLocal(lista){localStorage.setItem(KEY,JSON.stringify(lista));clientes=lista}
+
+async function apagar(id){
+  try{
+    if(col)await col.doc(id).delete();else gravarLocal(clientes.filter(c=>c.id!==id));
+    apagando=null;aviso("Cliente excluído");desenhar();
+  }catch(e){aviso("Não foi possível excluir. Tente de novo.",true)}
+}
+
+$("form").onsubmit=async ev=>{
+  ev.preventDefault();
+  const d={};for(const k of ["nome","tel","end","ref","loc"])d[k]=$(k).value.trim();
+  if(!d.nome){aviso("Escreva o nome do cliente.",true);return}
+  const id=editando||"c"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+  $("salvar").disabled=true;aviso("Salvando…");
+  try{
+    if(col)await col.doc(id).set(d);else gravarLocal([...clientes.filter(c=>c.id!==id),{id,...d}]);
+    fechar();aviso("Cliente salvo");desenhar();
+  }catch(e){aviso(col?"Não foi possível salvar. Confira a internet e tente de novo.":"O celular não deixou salvar neste arquivo.",true)}
+  $("salvar").disabled=false;
+};
+$("novo").onclick=()=>abrir(null);
+$("cancelar").onclick=()=>{fechar();aviso("")};
+$("busca").oninput=desenhar;
+
+function liberar(){$("salvar").disabled=false;$("importar").disabled=false;$("exportar").disabled=!!window.claude&&!baixar}
+$("exportar").onclick=async()=>{
+  if(!clientes.length){aviso("Ainda não há clientes para copiar.",true);return}
+  const nome="clientes-entrega.json",dados=JSON.stringify(clientes,null,1);
+  try{
+    if(baixar)await baixar.save({filename:nome,data:dados});
+    else{const u=URL.createObjectURL(new Blob([dados],{type:"application/json"})),a=el("a",{href:u,download:nome});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000)}
+    aviso("Confira se o arquivo "+nome+" está nos downloads.");
+  }catch(e){aviso("A cópia não foi baixada.",true)}
+};
+$("importar").onclick=()=>$("arquivo").click();
+$("arquivo").onchange=async()=>{
+  const f=$("arquivo").files[0];if(!f)return;
+  let n=0;
+  try{
+    const lidos=JSON.parse(await f.text());
+    const bons=(Array.isArray(lidos)?lidos:[]).filter(c=>c&&typeof c.nome==="string"&&c.nome.trim()).map(c=>{
+      const d={};for(const k of ["nome","tel","end","ref","loc"])d[k]=String(c[k]||"");
+      d.id=/^[A-Za-z0-9_-]{1,60}$/.test(c.id)?c.id:"c"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);return d});
+    if(!bons.length){aviso("Esse arquivo não tem clientes.",true)}
+    else{
+      aviso("Restaurando…");
+      if(col){for(const {id,...d} of bons){await col.doc(id).set(d);n++}}
+      else{const m=new Map([...clientes,...bons].map(c=>[c.id,c]));gravarLocal([...m.values()]);n=bons.length}
+      aviso(n===1?"1 cliente restaurado":n+" clientes restaurados");desenhar();
+    }
+  }catch(e){aviso("Não foi possível restaurar o arquivo.",true)}
+  $("arquivo").value="";
+};
+function local(){
+  try{clientes=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){clientes=[]}
+  let guarda=true;try{localStorage.setItem(KEY+"-teste","1");localStorage.removeItem(KEY+"-teste")}catch(e){guarda=false}
+  $("warn").textContent=guarda?"Os clientes ficam salvos só neste celular. Baixe uma cópia de vez em quando.":"Atenção: este navegador não está guardando os dados. Abra o app pelo Chrome, fora da aba anônima.";
+  $("warn").hidden=false;pronto=true;liberar();desenhar();
+}
+async function iniciar(){
+  let db=null,id=null;
+  try{if(window.claude){const u=await claude.use("user");id=u&&await u.id();db=await claude.use("db");baixar=await claude.use("downloads")}}catch(e){}
+  if(!db||!id){local();return}
+  col=db.collection("data/users/"+id);liberar();
+  const t=setTimeout(()=>{$("total").textContent="Sem resposta. Confira a internet."},10000);
+  col.onSnapshot(s=>{
+    if(!s.metadata.fromCache)clearTimeout(t);
+    if(s.metadata.fromCache&&s.empty)return;
+    clientes=s.docs.map(x=>({...x.data(),id:x.id}));pronto=true;desenhar();
+  },()=>{clearTimeout(t);$("total").textContent="Não foi possível carregar a lista.";aviso("Feche e abra a página de novo.",true)});
+}
+iniciar();
+})();
+</script>
+<script>
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+let convite=null;const bt=document.getElementById("instalar");
+addEventListener("beforeinstallprompt",e=>{e.preventDefault();convite=e;bt.hidden=false});
+bt.onclick=async()=>{if(!convite)return;await convite.prompt();convite=null;bt.hidden=true};
+addEventListener("appinstalled",()=>{bt.hidden=true});
+</script>
